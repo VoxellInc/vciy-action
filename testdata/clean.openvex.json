@@ -1,0 +1,22 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://vciy.com/testdata/clean-openvex-ci",
+  "author": "Security Engineering <security@example.com>",
+  "timestamp": "2026-11-28T00:00:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2024-23113"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/internal-docs-site@1.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "FortiOS format-string component is not present in this static documentation bundle."
+    }
+  ]
+}

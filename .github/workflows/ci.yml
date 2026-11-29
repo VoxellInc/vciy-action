@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  self-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit OpenVEX fixture and inspect CVE-2021-44228 receipts
+        id: check
+        uses: ./
+        with:
+          vex-file: testdata/clean.openvex.json
+          cves: CVE-2021-44228
+          fail-on-kev-conflict: 'false'
+      - name: Verify action outputs
+        run: |
+          test -n "${{ steps.check.outputs.status }}"
+          test -n "${{ steps.check.outputs.badge-url }}"
