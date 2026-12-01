@@ -10,14 +10,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Audit OpenVEX fixture and inspect CVE-2021-44228 receipts
+      - name: Crush Trivy scan, audit OpenVEX fixture, and inspect CVE-2021-44228 receipts
         id: check
         uses: ./
         with:
+          scan-file: testdata/sample-trivy.json
           vex-file: testdata/clean.openvex.json
           cves: CVE-2021-44228
           fail-on-kev-conflict: 'false'
-      - name: Verify action outputs
+      - name: Verify action outputs and receipt links
         run: |
           test -n "${{ steps.check.outputs.status }}"
           test -n "${{ steps.check.outputs.badge-url }}"
+          grep -q "https://vciy.com/cve/CVE-2021-44228" "${GITHUB_STEP_SUMMARY}"
+          grep -q "https://vciy.com/vesper" "${GITHUB_STEP_SUMMARY}"
