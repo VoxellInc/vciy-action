@@ -1,11 +1,15 @@
-name: 'vciy VEX & CISA KEV Receipt Gate'
-description: 'Audit CycloneDX VEX, OpenVEX, CSAF, or CVE lists against live CISA KEV, CNA, NVD, and EPSS receipts.'
+name: 'vciy Vesper Scanner Crusher, VEX & CISA KEV Gate'
+description: 'Crush Trivy/Grype/SARIF noise, audit CycloneDX/OpenVEX/CSAF against CISA KEV, and post PR CVE receipt tables.'
 author: 'Voxell, Inc.'
 branding:
   icon: 'shield'
   color: 'green'
 
 inputs:
+  scan-file:
+    description: 'Path to a Trivy JSON, Grype JSON, Snyk JSON, SARIF 2.1.0, CycloneDX, OpenVEX, or CSV vulnerability scan file to crush via Vesper.'
+    required: false
+    default: ''
   vex-file:
     description: 'Path to a CycloneDX VEX (1.4-1.6), OpenVEX (v0.2.0), or OASIS CSAF (2.0) JSON document to audit.'
     required: false
@@ -15,7 +19,7 @@ inputs:
     required: false
     default: ''
   api-key:
-    description: 'Optional vciy Bearer API key (Community free key for higher rate limits, or Practitioner key to mint immutable decision records).'
+    description: 'Optional vciy Bearer API key (Community free key for higher rate limits, or Practitioner key for unlocked exports and VDR minting).'
     required: false
     default: ''
   mint:
@@ -23,13 +27,21 @@ inputs:
     required: false
     default: 'false'
   fail-on-kev-conflict:
-    description: 'Fail the workflow step if a not_affected VEX claim contradicts an active CISA KEV listing.'
+    description: 'Fail the workflow step if an active CISA KEV obligation is unmitigated or contradicted by a not_affected VEX claim.'
     required: false
     default: 'true'
   fail-on-unattributed:
     description: 'Fail the workflow step if VEX statements lack a human signer or author.'
     required: false
     default: 'false'
+  comment-pr:
+    description: 'When true on pull_request events, posts or updates an idempotent PR comment with CVE receipt links and status badges.'
+    required: false
+    default: 'false'
+  github-token:
+    description: 'GitHub token used when comment-pr is true.'
+    required: false
+    default: ${{ github.token }}
   endpoint:
     description: 'vciy API base URL.'
     required: false
@@ -42,43 +54,123 @@ outputs:
   badge-url:
     description: 'SVG status badge URL for step summaries or READMEs'
     value: ${{ steps.audit.outputs.badge_url }}
+  claim-url:
+    description: 'Vesper 24h claim URL when scan-file has additional locked rows or suppression exports'
+    value: ${{ steps.audit.outputs.claim_url }}
+  act-now-kev:
+    description: 'Count of active CISA KEV obligations found in scan-file'
+    value: ${{ steps.audit.outputs.act_now_kev }}
+  suppressible-noise:
+    description: 'Count of version-cleared or low-EPSS suppressible findings in scan-file'
+    value: ${{ steps.audit.outputs.suppressible_noise }}
   summary-text:
-    description: 'Plain-text audit summary returned by vciy'
+    description: 'Plain-text or Markdown audit summary returned by vciy'
     value: ${{ steps.audit.outputs.summary_text }}
 
 runs:
   using: 'composite'
   steps:
-    - name: Run vciy deterministic receipt gate
+    - name: Run vciy Vesper & deterministic receipt gate
       id: audit
       shell: bash
       env:
+        INPUT_SCAN_FILE: ${{ inputs.scan-file }}
         INPUT_VEX_FILE: ${{ inputs.vex-file }}
         INPUT_CVES: ${{ inputs.cves }}
         INPUT_API_KEY: ${{ inputs.api-key }}
         INPUT_MINT: ${{ inputs.mint }}
         INPUT_FAIL_KEV: ${{ inputs.fail-on-kev-conflict }}
         INPUT_FAIL_UNATTR: ${{ inputs.fail-on-unattributed }}
+        INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
+        INPUT_GH_TOKEN: ${{ inputs.github-token }}
         INPUT_ENDPOINT: ${{ inputs.endpoint }}
       run: |
         set -euo pipefail
 
         BASE="${INPUT_ENDPOINT%/}"
         MCP_URL="${BASE}/api/v1/mcp"
+        SCAN_URL="${BASE}/api/v1/vesper/scan"
         AUTH_ARGS=()
         if [[ -n "${INPUT_API_KEY}" ]]; then
           AUTH_ARGS=(-H "Authorization: Bearer ${INPUT_API_KEY}")
         fi
 
         OVERALL_STATUS="pass"
-        SUMMARY_ACC=""
+        CLAIM_URL=""
+        ACT_NOW_KEV="0"
+        SUPPRESSIBLE_NOISE="0"
+        REPORT_FILE="$(mktemp)"
 
-        echo "## vciy Vulnerability & VEX Receipt Gate" >> "${GITHUB_STEP_SUMMARY}"
-        echo "" >> "${GITHUB_STEP_SUMMARY}"
-
-        if [[ -z "${INPUT_VEX_FILE}" && -z "${INPUT_CVES}" ]]; then
-          echo "::error::Provide at least one of 'vex-file' or 'cves' to VoxellInc/vciy-action."
+        if [[ -z "${INPUT_SCAN_FILE}" && -z "${INPUT_VEX_FILE}" && -z "${INPUT_CVES}" ]]; then
+          echo "::error::Provide at least one of 'scan-file', 'vex-file', or 'cves' to VoxellInc/vciy-action."
           exit 2
+        fi
+
+        {
+          echo "<!-- vciy-vesper-gate -->"
+          echo "## vciy Vesper & Vulnerability Receipt Gate"
+          echo ""
+        } >> "${REPORT_FILE}"
+
+        if [[ -n "${INPUT_SCAN_FILE}" ]]; then
+          if [[ ! -f "${INPUT_SCAN_FILE}" ]]; then
+            echo "::error::Scan file not found: ${INPUT_SCAN_FILE}"
+            exit 2
+          fi
+
+          SCAN_PAYLOAD="$(mktemp)"
+          jq -n --rawfile raw "${INPUT_SCAN_FILE}" '{ scan_input: $raw }' > "${SCAN_PAYLOAD}"
+          SRESP="$(curl -sS -X POST "${SCAN_URL}" \
+            -H "Content-Type: application/json" \
+            -H "Accept: application/json" \
+            -H "User-Agent: vciy-action/0.2.0 (+https://vciy.com/vesper)" \
+            "${AUTH_ARGS[@]}" \
+            --data-binary @"${SCAN_PAYLOAD}")"
+          rm -f "${SCAN_PAYLOAD}"
+
+          SERR="$(printf '%s' "${SRESP}" | jq -r '.error // empty')"
+          if [[ -n "${SERR}" ]]; then
+            MSG="$(printf '%s' "${SRESP}" | jq -r '.message // .error')"
+            echo "::error::vciy Vesper scan error: ${MSG}"
+            exit 1
+          fi
+
+          TOTAL="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.total // 0')"
+          ACT_NOW_KEV="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.act_now_kev // 0')"
+          SUPPRESSIBLE_NOISE="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.suppressible_noise // 0')"
+          CLEARED_VER="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.cleared_by_version // 0')"
+          AUTH_SPLIT="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.authority_split // 0')"
+          CLAIM_URL="$(printf '%s' "${SRESP}" | jq -r '.claim_url // empty')"
+          BRIEF="$(printf '%s' "${SRESP}" | jq -r '(.brief_bullets // []) | join(" ")')"
+
+          {
+            echo "### Vesper Scanner Rebuttal (\`${INPUT_SCAN_FILE}\`)"
+            echo ""
+            echo "**Total findings:** \`${TOTAL}\` · **Active CISA KEV:** \`${ACT_NOW_KEV}\` · **Suppressible noise:** \`${SUPPRESSIBLE_NOISE}\` (\`${CLEARED_VER}\` cleared by version) · **CNA vs NVD splits:** \`${AUTH_SPLIT}\`"
+            echo ""
+            if [[ -n "${BRIEF}" ]]; then
+              echo "> ${BRIEF}"
+              echo ""
+            fi
+            echo "| CVE | Package | Installed | Disposition | CNA vs NVD | Receipt |"
+            echo "|---|---|---|---|---|---|"
+            printf '%s' "${SRESP}" | jq -r '
+              ((.rows // .preview_rows) // [])[] |
+              "| [\(.cve)](\(.receipt_url // ("https://vciy.com/cve/" + .cve))) | `\(.package // "-")` | `\(.installed_version // "-")` | **\(.category_label // .category)** | `\(.cvss_cna // "-")` / `\(.cvss_nvd // "-")` | [Dated receipt](\(.receipt_url // ("https://vciy.com/cve/" + .cve))) |"
+            '
+            echo ""
+            if [[ -n "${CLAIM_URL}" ]]; then
+              echo "**Export suppressions:** [Unlock full scan, fail-closed \`.trivyignore.yaml\`, and OpenVEX in Vesper](${CLAIM_URL})"
+              echo ""
+            fi
+          } >> "${REPORT_FILE}"
+
+          if [[ "${ACT_NOW_KEV}" =~ ^[1-9][0-9]*$ ]]; then
+            OVERALL_STATUS="conflict"
+            if [[ "${INPUT_FAIL_KEV}" == "true" ]]; then
+              echo "::error::Vesper found ${ACT_NOW_KEV} active unmitigated CISA KEV obligation(s) in ${INPUT_SCAN_FILE}."
+            fi
+          fi
         fi
 
         if [[ -n "${INPUT_VEX_FILE}" ]]; then
@@ -100,7 +192,7 @@ runs:
             params: {
               name: $tool,
               arguments: {
-                document: $doc
+                vex_json: $doc
               }
             }
           }' > "${PAYLOAD_FILE}"
@@ -108,6 +200,7 @@ runs:
           RESP="$(curl -sS -X POST "${MCP_URL}" \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
+            -H "User-Agent: vciy-action/0.2.0 (+https://vciy.com/vex)" \
             "${AUTH_ARGS[@]}" \
             --data-binary @"${PAYLOAD_FILE}")"
           rm -f "${PAYLOAD_FILE}"
@@ -121,33 +214,35 @@ runs:
             exit 1
           fi
 
-          echo "### VEX Document Audit (\`${INPUT_VEX_FILE}\`)" >> "${GITHUB_STEP_SUMMARY}"
-          echo "" >> "${GITHUB_STEP_SUMMARY}"
-          echo '```text' >> "${GITHUB_STEP_SUMMARY}"
-          echo "${TEXT}" >> "${GITHUB_STEP_SUMMARY}"
-          echo '```' >> "${GITHUB_STEP_SUMMARY}"
-          echo "" >> "${GITHUB_STEP_SUMMARY}"
-          printf '%s\n' "${TEXT}"
-          SUMMARY_ACC="${TEXT}"
+          {
+            echo "### VEX Document Audit (\`${INPUT_VEX_FILE}\`)"
+            echo ""
+            echo '```text'
+            echo "${TEXT}"
+            echo '```'
+            echo ""
+          } >> "${REPORT_FILE}"
 
           if [[ "${IS_ERR}" == "true" ]]; then
             OVERALL_STATUS="conflict"
           fi
-          if grep -qiE "KEV conflict[s]?: [1-9]|ACTIVE KEV CONFLICT|contradicts active CISA KEV" <<<"${TEXT}"; then
+          if grep -qiE "KEV conflict[s]?: [1-9]|\"kev_conflicts\": [1-9]|ACTIVE KEV CONFLICT|contradicts active CISA KEV" <<<"${TEXT}"; then
             OVERALL_STATUS="conflict"
             if [[ "${INPUT_FAIL_KEV}" == "true" ]]; then
               echo "::error::Active CISA KEV conflict detected in ${INPUT_VEX_FILE}."
             fi
           fi
-          if [[ "${INPUT_FAIL_UNATTR}" == "true" ]] && grep -qiE "missing author|unattributed: [1-9]" <<<"${TEXT}"; then
+          if [[ "${INPUT_FAIL_UNATTR}" == "true" ]] && grep -qiE "missing author|\"missing_author\": [1-9]|unattributed: [1-9]" <<<"${TEXT}"; then
             OVERALL_STATUS="conflict"
             echo "::error::Unattributed VEX statement detected in ${INPUT_VEX_FILE}."
           fi
         fi
 
         if [[ -n "${INPUT_CVES}" ]]; then
-          echo "### Multi-Authority CVE Receipts" >> "${GITHUB_STEP_SUMMARY}"
-          echo "" >> "${GITHUB_STEP_SUMMARY}"
+          {
+            echo "### Multi-Authority CVE Receipts"
+            echo ""
+          } >> "${REPORT_FILE}"
           for RAW_ID in $(echo "${INPUT_CVES}" | tr ',' ' '); do
             CVE_ID="$(echo "${RAW_ID}" | tr '[:lower:]' '[:upper:]' | xargs)"
             [[ -z "${CVE_ID}" ]] && continue
@@ -163,26 +258,55 @@ runs:
             CRESP="$(curl -sS -X POST "${MCP_URL}" \
               -H "Content-Type: application/json" \
               -H "Accept: application/json" \
+              -H "User-Agent: vciy-action/0.2.0 (+https://vciy.com/mcp)" \
               "${AUTH_ARGS[@]}" \
               -d "${REQ}")"
             CTEXT="$(printf '%s' "${CRESP}" | jq -r '.result.content[0].text // empty')"
-            echo "#### [${CVE_ID}](https://vciy.com/cve/${CVE_ID})" >> "${GITHUB_STEP_SUMMARY}"
-            echo "" >> "${GITHUB_STEP_SUMMARY}"
-            echo '```text' >> "${GITHUB_STEP_SUMMARY}"
-            echo "${CTEXT}" >> "${GITHUB_STEP_SUMMARY}"
-            echo '```' >> "${GITHUB_STEP_SUMMARY}"
-            echo "" >> "${GITHUB_STEP_SUMMARY}"
-            printf '%s\n' "${CTEXT}"
-            SUMMARY_ACC="${SUMMARY_ACC}"$'\n'"${CTEXT}"
+            {
+              echo "#### [${CVE_ID}](https://vciy.com/cve/${CVE_ID})"
+              echo ""
+              echo '```text'
+              echo "${CTEXT}"
+              echo '```'
+              echo ""
+            } >> "${REPORT_FILE}"
           done
         fi
 
         BADGE_URL="${BASE}/api/v1/badge/vex?status=${OVERALL_STATUS}"
-        echo "[![vciy VEX audit](${BADGE_URL})](https://vciy.com/vex) · [Scoreboard](https://vciy.com/scoreboard) · [MCP Server](https://vciy.com/mcp)" >> "${GITHUB_STEP_SUMMARY}"
+        echo "[![vciy VEX audit](${BADGE_URL})](https://vciy.com/vex) · [Vesper Scanner Crusher](https://vciy.com/vesper) · [Scoreboard](https://vciy.com/scoreboard) · [MCP Server](https://vciy.com/mcp)" >> "${REPORT_FILE}"
+
+        cat "${REPORT_FILE}" >> "${GITHUB_STEP_SUMMARY}"
+        cat "${REPORT_FILE}"
+
+        if [[ "${INPUT_COMMENT_PR}" == "true" && "${GITHUB_EVENT_NAME:-}" == "pull_request" && -n "${INPUT_GH_TOKEN}" && -f "${GITHUB_EVENT_PATH:-}" ]]; then
+          PR_NUM="$(jq -r '.pull_request.number // empty' "${GITHUB_EVENT_PATH}")"
+          if [[ -n "${PR_NUM}" && -n "${GITHUB_REPOSITORY:-}" ]]; then
+            EXISTING_ID="$(curl -sS -H "Authorization: Bearer ${INPUT_GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments?per_page=100" \
+              | jq -r '.[] | select(.body | contains("<!-- vciy-vesper-gate -->")) | .id' | head -n 1 || true)"
+            COMMENT_PAYLOAD="$(jq -Rs '{ body: . }' "${REPORT_FILE}")"
+            if [[ -n "${EXISTING_ID}" ]]; then
+              curl -sS -X PATCH -H "Authorization: Bearer ${INPUT_GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" \
+                -d "${COMMENT_PAYLOAD}" >/dev/null || true
+            else
+              curl -sS -X POST -H "Authorization: Bearer ${INPUT_GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments" \
+                -d "${COMMENT_PAYLOAD}" >/dev/null || true
+            fi
+          fi
+        fi
+
+        SUMMARY_ACC="$(cat "${REPORT_FILE}")"
+        rm -f "${REPORT_FILE}"
 
         {
           echo "status=${OVERALL_STATUS}"
           echo "badge_url=${BADGE_URL}"
+          echo "claim_url=${CLAIM_URL}"
+          echo "act_now_kev=${ACT_NOW_KEV}"
+          echo "suppressible_noise=${SUPPRESSIBLE_NOISE}"
           echo "summary_text<<VCIY_EOF"
           echo "${SUMMARY_ACC}"
           echo "VCIY_EOF"

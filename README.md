@@ -1,27 +1,49 @@
-# vciy-action: CycloneDX VEX, OpenVEX & CISA KEV Receipt Gate
+# vciy-action: Vesper Scanner Crusher, VEX & CISA KEV Receipt Gate
 
 [![vciy VEX audit](https://app.vciy.com/api/v1/badge/vex?status=pass)](https://vciy.com/vex)
 [![vciy CISA KEV](https://app.vciy.com/api/v1/badge/kev)](https://vciy.com/scoreboard)
 
-Composite GitHub Action that audits **CycloneDX VEX (`1.4` to `1.6`)**, **OpenVEX (`v0.2.0`)**, **OASIS CSAF (`2.0`)**, and **CVE identifier lists** against live CISA KEV, cvelistV5 CNA, NIST NVD, and FIRST EPSS source receipts from [vciy.com](https://vciy.com).
+Composite GitHub Action powered by **[vciy](https://vciy.com)** and **[Vesper Sovereign AI](https://vciy.com/vesper)** that:
 
-- **Works immediately with zero API key** (20 calls/hour per runner IP over Streamable HTTP MCP at `https://app.vciy.com/api/v1/mcp`).
-- **Catches active CISA KEV contradictions** before an unvetted `not_affected` suppression merges into `main`.
-- **Flags unattributed VEX suppressions** where scanners or importers stripped the human signer name.
-- **Optional immutable custody (`mint: 'true'`)**: pass a Practitioner `VCIY_API_KEY` to batch-mint SHA-256 hash-chained Vulnerability Decision Records with frozen NVD, KEV, and EPSS evidence.
+1. **Crushes raw scanner dumps (`scan-file`)** from **Trivy JSON**, **Grype JSON**, **Snyk JSON**, **SARIF 2.1.0**, **CycloneDX**, **OpenVEX**, or **CSV** against 410,000+ dated CNA, NIST NVD, CISA KEV, and FIRST EPSS receipts.
+2. **Posts idempotent Pull Request rebuttal tables (`comment-pr: 'true'`)** with direct dated CVE receipt links (`https://vciy.com/cve/CVE-...`) and live status badges.
+3. **Audits CycloneDX VEX (`1.4` to `1.6`), OpenVEX (`v0.2.0`), and OASIS CSAF (`2.0`) (`vex-file`)** to catch active CISA KEV contradictions before an unvetted `not_affected` suppression merges into `main`.
+4. **Works immediately with zero API key** (5 free Vesper scan runs/hour and 20 MCP calls/hour per runner IP).
 
-## Quick Start (Zero API Key Required)
+## Quick Start 1: Crush Trivy or Grype Noise & Comment on PRs (Zero Key)
 
 ```yaml
-name: VEX & KEV Gate
+name: Vesper Scanner Crusher
 on: [pull_request]
 
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
-  vex-gate:
+  crush-scan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      - name: Run Trivy JSON scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          format: json
+          output: trivy.json
+
+      - name: Crush scanner false positives and gate active CISA KEVs
+        uses: VoxellInc/vciy-action@v1
+        with:
+          scan-file: trivy.json
+          comment-pr: 'true'
+          fail-on-kev-conflict: 'true'
+```
+
+## Quick Start 2: Gate OpenVEX or CycloneDX VEX Against CISA KEV
+
+```yaml
       - name: Audit OpenVEX or CycloneDX VEX against CISA KEV
         uses: VoxellInc/vciy-action@v1
         with:
@@ -42,20 +64,9 @@ With a [vciy Practitioner API key](https://vciy.com/pricing), set `mint: 'true'`
           mint: 'true'
 ```
 
-## Inspect Multi-Authority CVE Receipts in PRs
+## Live SVG Badges for `README.md` and `SECURITY.md`
 
-42.35% of dual-scored CVEs cross Critical/High/Medium/Low severity bands between the assigning CNA and NIST NVD ([benchmark dataset](https://vciy.com/scoreboard)). Inspect specific CVEs directly in your workflow summary:
-
-```yaml
-      - name: Inspect CNA vs NVD vs CISA KEV receipts
-        uses: VoxellInc/vciy-action@v1
-        with:
-          cves: CVE-2021-44228,CVE-2026-56164
-```
-
-## Live SVG Badges for READMEs
-
-Add deterministic, zero-Postgres status and CVE receipt badges straight to any repository `README.md`:
+Add deterministic, zero-Postgres status and CVE receipt badges straight to any repository `README.md` or `SECURITY.md`:
 
 ```markdown
 [![vciy VEX audit](https://app.vciy.com/api/v1/badge/vex?status=pass)](https://vciy.com/vex)
@@ -67,19 +78,23 @@ Add deterministic, zero-Postgres status and CVE receipt badges straight to any r
 
 | Input | Required | Default | Description |
 |---|---|---|---|
+| `scan-file` | No | `""` | Path to Trivy, Grype, Snyk, SARIF 2.1.0, CycloneDX, OpenVEX, or CSV scan dump to crush via Vesper. |
 | `vex-file` | No | `""` | Path to CycloneDX VEX (`1.4`-`1.6`), OpenVEX (`v0.2.0`), or CSAF (`2.0`) JSON file. |
 | `cves` | No | `""` | Comma- or space-separated CVE IDs to look up with dated source receipts. |
-| `api-key` | No | `""` | Optional `VCIY_API_KEY` (`$0` Community key for higher rate limits, or Practitioner key for `mint`). |
-| `mint` | No | `"false"` | Batch-mint immutable Vulnerability Decision Records when `api-key` is provided. |
-| `fail-on-kev-conflict` | No | `"true"` | Exit non-zero if a `not_affected` claim conflicts with active CISA KEV. |
+| `comment-pr` | No | `"false"` | Post or update an idempotent Pull Request comment with CVE receipt links when running on `pull_request`. |
+| `api-key` | No | `""` | Optional `VCIY_API_KEY` (`$0` Community key for higher rate limits, or Practitioner key for unlocked exports and `mint`). |
+| `mint` | No | `"false"` | Batch-mints immutable Vulnerability Decision Records when `api-key` is provided. |
+| `fail-on-kev-conflict` | No | `"true"` | Exit non-zero on active unmitigated CISA KEV obligations or VEX KEV contradictions. |
 | `fail-on-unattributed` | No | `"false"` | Exit non-zero if VEX statements omit a human author/signer. |
 
 ## Related Links
 
+- **[Vesper Sovereign AI Workbench](https://vciy.com/vesper)**
 - **[vciy VEX Audit & API](https://vciy.com/vex)**
 - **[vciy MCP Server (`@vciy/mcp` / `ai.voxell/vciy`)](https://vciy.com/mcp)**
 - **[NVD Lag & Multi-Authority Conflict Scoreboard](https://vciy.com/scoreboard)**
 - **[Vulnerability Decision Records](https://vciy.com/vdr)**
+- **[Upstream Vulnerability Advisories](https://vciy.com/advisories)**
 
 ## License
 
