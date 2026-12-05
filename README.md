@@ -101,3 +101,17 @@ Add deterministic, zero-Postgres status and CVE receipt badges straight to any r
 ## License
 
 Apache-2.0. Copyright 2026 Voxell, Inc.
+
+## Live Receipt Badges & Reference Surfaces
+
+Embed a live CISA KEV or per-CVE multi-authority badge in any repository `README.md` or `SECURITY.md`:
+
+```markdown
+[![vciy CISA KEV](https://app.vciy.com/api/v1/badge/kev)](https://vciy.com/kev)
+[![vciy VEX audit](https://app.vciy.com/api/v1/badge/vex?status=pass)](https://vciy.com/vex)
+```
+
+- [Live CISA KEV Catalog & Due Dates](https://vciy.com/kev)
+- [CISA BOD 26-04 Compliance Tracker](https://vciy.com/compliance/bod-26-04)
+- [Vulnerability Decision Records (VDR)](https://vciy.com/vdr)
+- [vciy Security Advisories](https://vciy.com/advisories) & [Practitioner Field Notes](https://vciy.com/articles)
