@@ -10,8 +10,20 @@ inputs:
     description: 'Path to a Trivy JSON, Grype JSON, Snyk JSON, SARIF 2.1.0, CycloneDX, OpenVEX, or CSV vulnerability scan file to crush via Vesper.'
     required: false
     default: ''
+  report-path:
+    description: 'Alias for scan-file (path to Trivy JSON, Grype JSON, SARIF, or newline-delimited CVE list).'
+    required: false
+    default: ''
   vex-file:
     description: 'Path to a CycloneDX VEX (1.4-1.6), OpenVEX (v0.2.0), or OASIS CSAF (2.0) JSON document to audit.'
+    required: false
+    default: ''
+  patch-cve:
+    description: 'Optional CVE ID for upstream fix-commit / sibling-handler patch auditing (used with patch-target).'
+    required: false
+    default: ''
+  patch-target:
+    description: 'Optional GitHub commit URL, PR URL, or unified diff path to audit via vciy_audit_patch.'
     required: false
     default: ''
   cves:
@@ -20,6 +32,10 @@ inputs:
     default: ''
   api-key:
     description: 'Optional vciy Bearer API key (Community free key for higher rate limits, or Practitioner key for unlocked exports and VDR minting).'
+    required: false
+    default: ''
+  vciy-api-key:
+    description: 'Alias for api-key.'
     required: false
     default: ''
   mint:
@@ -75,9 +91,13 @@ runs:
       shell: bash
       env:
         INPUT_SCAN_FILE: ${{ inputs.scan-file }}
+        INPUT_REPORT_PATH: ${{ inputs.report-path }}
         INPUT_VEX_FILE: ${{ inputs.vex-file }}
+        INPUT_PATCH_CVE: ${{ inputs.patch-cve }}
+        INPUT_PATCH_TARGET: ${{ inputs.patch-target }}
         INPUT_CVES: ${{ inputs.cves }}
         INPUT_API_KEY: ${{ inputs.api-key }}
+        INPUT_VCIY_API_KEY: ${{ inputs.vciy-api-key }}
         INPUT_MINT: ${{ inputs.mint }}
         INPUT_FAIL_KEV: ${{ inputs.fail-on-kev-conflict }}
         INPUT_FAIL_UNATTR: ${{ inputs.fail-on-unattributed }}
@@ -86,6 +106,13 @@ runs:
         INPUT_ENDPOINT: ${{ inputs.endpoint }}
       run: |
         set -euo pipefail
+
+        if [[ -z "${INPUT_SCAN_FILE}" && -n "${INPUT_REPORT_PATH}" ]]; then
+          INPUT_SCAN_FILE="${INPUT_REPORT_PATH}"
+        fi
+        if [[ -z "${INPUT_API_KEY}" && -n "${INPUT_VCIY_API_KEY}" ]]; then
+          INPUT_API_KEY="${INPUT_VCIY_API_KEY}"
+        fi
 
         BASE="${INPUT_ENDPOINT%/}"
         MCP_URL="${BASE}/api/v1/mcp"
@@ -101,8 +128,8 @@ runs:
         SUPPRESSIBLE_NOISE="0"
         REPORT_FILE="$(mktemp)"
 
-        if [[ -z "${INPUT_SCAN_FILE}" && -z "${INPUT_VEX_FILE}" && -z "${INPUT_CVES}" ]]; then
-          echo "::error::Provide at least one of 'scan-file', 'vex-file', or 'cves' to VoxellInc/vciy-action."
+        if [[ -z "${INPUT_SCAN_FILE}" && -z "${INPUT_VEX_FILE}" && -z "${INPUT_CVES}" && -z "${INPUT_PATCH_TARGET}" ]]; then
+          echo "::error::Provide at least one of 'scan-file' ('report-path'), 'vex-file', 'patch-target', or 'cves' to VoxellInc/vciy-action."
           exit 2
         fi
 
@@ -123,7 +150,7 @@ runs:
           SRESP="$(curl -sS -X POST "${SCAN_URL}" \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
-            -H "User-Agent: vciy-action/0.2.0 (+https://vciy.com/vesper)" \
+            -H "User-Agent: vciy-action/1.0.0 (+https://vciy.com/vesper)" \
             "${AUTH_ARGS[@]}" \
             --data-binary @"${SCAN_PAYLOAD}")"
           rm -f "${SCAN_PAYLOAD}"
@@ -200,7 +227,7 @@ runs:
           RESP="$(curl -sS -X POST "${MCP_URL}" \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
-            -H "User-Agent: vciy-action/0.2.0 (+https://vciy.com/vex)" \
+            -H "User-Agent: vciy-action/1.0.0 (+https://vciy.com/vex)" \
             "${AUTH_ARGS[@]}" \
             --data-binary @"${PAYLOAD_FILE}")"
           rm -f "${PAYLOAD_FILE}"
@@ -258,7 +285,7 @@ runs:
             CRESP="$(curl -sS -X POST "${MCP_URL}" \
               -H "Content-Type: application/json" \
               -H "Accept: application/json" \
-              -H "User-Agent: vciy-action/0.2.0 (+https://vciy.com/mcp)" \
+              -H "User-Agent: vciy-action/1.0.0 (+https://vciy.com/mcp)" \
               "${AUTH_ARGS[@]}" \
               -d "${REQ}")"
             CTEXT="$(printf '%s' "${CRESP}" | jq -r '.result.content[0].text // empty')"
@@ -273,8 +300,39 @@ runs:
           done
         fi
 
+        if [[ -n "${INPUT_PATCH_TARGET}" ]]; then
+          PATCH_ARG="${INPUT_PATCH_TARGET}"
+          if [[ -f "${INPUT_PATCH_TARGET}" ]]; then
+            PATCH_ARG="$(cat "${INPUT_PATCH_TARGET}")"
+          fi
+          PREQ="$(jq -n --arg cve "${INPUT_PATCH_CVE}" --arg target "${PATCH_ARG}" '{
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/call",
+            params: {
+              name: "vciy_audit_patch",
+              arguments: { cve: $cve, target: $target }
+            }
+          }')"
+          PRESP="$(curl -sS -X POST "${MCP_URL}" \
+            -H "Content-Type: application/json" \
+            -H "Accept: application/json" \
+            -H "User-Agent: vciy-action/1.0.0 (+https://vciy.com/vesper)" \
+            "${AUTH_ARGS[@]}" \
+            -d "${PREQ}")"
+          PTEXT="$(printf '%s' "${PRESP}" | jq -r '.result.content[0].text // empty')"
+          {
+            echo "### Vesper Upstream Patch & Sibling-Handler Audit"
+            echo ""
+            echo '```text'
+            echo "${PTEXT}"
+            echo '```'
+            echo ""
+          } >> "${REPORT_FILE}"
+        fi
+
         BADGE_URL="${BASE}/api/v1/badge/vex?status=${OVERALL_STATUS}"
-        echo "[![vciy VEX audit](${BADGE_URL})](https://vciy.com/vex) · [Vesper Scanner Crusher](https://vciy.com/vesper) · [Scoreboard](https://vciy.com/scoreboard) · [MCP Server](https://vciy.com/mcp)" >> "${REPORT_FILE}"
+        echo "[![vciy VEX audit](${BADGE_URL})](https://vciy.com/vex) · [Vesper Scanner Crusher](https://vciy.com/vesper) · [Weekly Splits](https://vciy.com/disagreements) · [Scoreboard](https://vciy.com/scoreboard) · [MCP Server](https://vciy.com/mcp)" >> "${REPORT_FILE}"
 
         cat "${REPORT_FILE}" >> "${GITHUB_STEP_SUMMARY}"
         cat "${REPORT_FILE}"

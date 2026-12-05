@@ -78,11 +78,12 @@ Add deterministic, zero-Postgres status and CVE receipt badges straight to any r
 
 | Input | Required | Default | Description |
 |---|---|---|---|
-| `scan-file` | No | `""` | Path to Trivy, Grype, Snyk, SARIF 2.1.0, CycloneDX, OpenVEX, or CSV scan dump to crush via Vesper. |
+| `scan-file` (`report-path`) | No | `""` | Path to Trivy, Grype, Snyk, SARIF 2.1.0, CycloneDX, OpenVEX, or CSV scan dump to crush via Vesper. |
 | `vex-file` | No | `""` | Path to CycloneDX VEX (`1.4`-`1.6`), OpenVEX (`v0.2.0`), or CSAF (`2.0`) JSON file. |
+| `patch-cve` / `patch-target` | No | `""` | Audit an upstream GitHub fix commit URL, PR URL, or local unified diff for unpatched sibling handlers via `vciy_audit_patch`. |
 | `cves` | No | `""` | Comma- or space-separated CVE IDs to look up with dated source receipts. |
 | `comment-pr` | No | `"false"` | Post or update an idempotent Pull Request comment with CVE receipt links when running on `pull_request`. |
-| `api-key` | No | `""` | Optional `VCIY_API_KEY` (`$0` Community key for higher rate limits, or Practitioner key for unlocked exports and `mint`). |
+| `api-key` (`vciy-api-key`) | No | `""` | Optional `VCIY_API_KEY` (`$0` Community key for higher rate limits, or Practitioner key for unlocked exports and `mint`). |
 | `mint` | No | `"false"` | Batch-mints immutable Vulnerability Decision Records when `api-key` is provided. |
 | `fail-on-kev-conflict` | No | `"true"` | Exit non-zero on active unmitigated CISA KEV obligations or VEX KEV contradictions. |
 | `fail-on-unattributed` | No | `"false"` | Exit non-zero if VEX statements omit a human author/signer. |
@@ -90,6 +91,7 @@ Add deterministic, zero-Postgres status and CVE receipt badges straight to any r
 ## Related Links
 
 - **[Vesper Sovereign AI Workbench](https://vciy.com/vesper)**
+- **[Weekly Multi-Authority CVE Disagreements](https://vciy.com/disagreements)**
 - **[vciy VEX Audit & API](https://vciy.com/vex)**
 - **[vciy MCP Server (`@vciy/mcp` / `ai.voxell/vciy`)](https://vciy.com/mcp)**
 - **[NVD Lag & Multi-Authority Conflict Scoreboard](https://vciy.com/scoreboard)**
