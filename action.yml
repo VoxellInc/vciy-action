@@ -1,5 +1,5 @@
-name: 'vciy Vesper Scanner Crusher, VEX & CISA KEV Gate'
-description: 'Crush Trivy/Grype/SARIF noise, audit CycloneDX/OpenVEX/CSAF against CISA KEV, and post PR CVE receipt tables.'
+name: 'VCIY Vesper Vulnerability & KEV Receipt Gate'
+description: 'Crush Trivy/Grype/SARIF/SBOM noise, gate active CISA KEV findings, post PR CVE receipts, and export fail-closed OpenVEX.'
 author: 'Voxell, Inc.'
 branding:
   icon: 'shield'
@@ -7,19 +7,55 @@ branding:
 
 inputs:
   scan-file:
-    description: 'Path to a Trivy JSON, Grype JSON, Snyk JSON, SARIF 2.1.0, CycloneDX, OpenVEX, or CSV vulnerability scan file to crush via Vesper.'
+    description: 'Path to a Trivy JSON, Grype JSON, Snyk JSON, SARIF 2.1.0, CycloneDX, OpenVEX, or CSV scan file to evaluate via Vesper.'
     required: false
     default: ''
   report-path:
     description: 'Alias for scan-file (path to Trivy JSON, Grype JSON, SARIF, or newline-delimited CVE list).'
     required: false
     default: ''
+  api-key:
+    description: 'Optional VCIY_API_KEY or ZeroClick ZC_AGENT_KEY (vk_...) for Practitioner unlocked .trivyignore.yaml and OpenVEX exports. Runs keyless by default.'
+    required: false
+    default: ''
+  vciy-api-key:
+    description: 'Alias for api-key.'
+    required: false
+    default: ''
+  fail-on-kev:
+    description: 'Fail the workflow step (exit 1) when act-now-kev > 0 or a VEX statement contradicts active CISA KEV.'
+    required: false
+    default: 'true'
+  fail-on-kev-conflict:
+    description: 'Backwards-compatible alias for fail-on-kev (when explicitly set to true or false, overrides fail-on-kev).'
+    required: false
+    default: ''
+  post-pr-comment:
+    description: 'When true on pull_request events, posts or updates an idempotent PR comment (<!-- vciy-vesper-receipt -->) with CVE receipt links.'
+    required: false
+    default: 'true'
+  comment-pr:
+    description: 'Backwards-compatible alias for post-pr-comment (when explicitly set to true or false, overrides post-pr-comment).'
+    required: false
+    default: ''
+  github-token:
+    description: 'GitHub token used to post or update Pull Request triage comments.'
+    required: false
+    default: ${{ github.token }}
+  trivyignore-output:
+    description: 'Output file path for unlocked fail-closed .trivyignore.yaml when api-key has Practitioner+ entitlement.'
+    required: false
+    default: '.vciy-trivyignore.yaml'
+  openvex-output:
+    description: 'Output file path for unlocked OpenVEX v0.2.0 JSON when api-key has Practitioner+ entitlement.'
+    required: false
+    default: '.vciy.openvex.json'
   vex-file:
-    description: 'Path to a CycloneDX VEX (1.4-1.6), OpenVEX (v0.2.0), or OASIS CSAF (2.0) JSON document to audit.'
+    description: 'Optional CycloneDX VEX (1.4 to 1.6), OpenVEX (v0.2.0), or OASIS CSAF (2.0) JSON document to audit against CISA KEV.'
     required: false
     default: ''
   patch-cve:
-    description: 'Optional CVE ID for upstream fix-commit / sibling-handler patch auditing (used with patch-target).'
+    description: 'Optional CVE ID for upstream fix-commit and sibling-handler patch auditing (used with patch-target).'
     required: false
     default: ''
   patch-target:
@@ -27,66 +63,58 @@ inputs:
     required: false
     default: ''
   cves:
-    description: 'Optional comma- or space-separated CVE IDs to inspect (for example: CVE-2021-44228,CVE-2026-56164).'
-    required: false
-    default: ''
-  api-key:
-    description: 'Optional vciy Bearer API key (Community free key for higher rate limits, or Practitioner key for unlocked exports and VDR minting).'
-    required: false
-    default: ''
-  vciy-api-key:
-    description: 'Alias for api-key.'
+    description: 'Optional comma- or space-separated CVE IDs to look up with dated multi-authority receipts.'
     required: false
     default: ''
   mint:
     description: 'When true and api-key is set on a Practitioner+ account, batch-mints immutable Vulnerability Decision Records for VEX statements.'
     required: false
     default: 'false'
-  fail-on-kev-conflict:
-    description: 'Fail the workflow step if an active CISA KEV obligation is unmitigated or contradicted by a not_affected VEX claim.'
-    required: false
-    default: 'true'
   fail-on-unattributed:
     description: 'Fail the workflow step if VEX statements lack a human signer or author.'
     required: false
     default: 'false'
-  comment-pr:
-    description: 'When true on pull_request events, posts or updates an idempotent PR comment with CVE receipt links and status badges.'
-    required: false
-    default: 'false'
-  github-token:
-    description: 'GitHub token used when comment-pr is true.'
-    required: false
-    default: ${{ github.token }}
   endpoint:
     description: 'vciy API base URL.'
     required: false
     default: 'https://app.vciy.com'
 
 outputs:
+  total-findings:
+    description: 'Total vulnerability findings evaluated in scan-file'
+    value: ${{ steps.audit.outputs.total_findings }}
+  act-now-kev:
+    description: 'Count of active CISA KEV obligations found in scan-file'
+    value: ${{ steps.audit.outputs.act_now_kev }}
+  cleared-by-version:
+    description: 'Count of findings deterministically cleared by installed version in scan-file'
+    value: ${{ steps.audit.outputs.cleared_by_version }}
+  claim-url:
+    description: 'Vesper 24h claim URL to unlock full rows, .trivyignore.yaml, and OpenVEX when running keyless'
+    value: ${{ steps.audit.outputs.claim_url }}
+  trivyignore-path:
+    description: 'Written file path of unlocked .trivyignore.yaml (empty when keyless)'
+    value: ${{ steps.audit.outputs.trivyignore_path }}
+  openvex-path:
+    description: 'Written file path of unlocked OpenVEX v0.2.0 JSON (empty when keyless)'
+    value: ${{ steps.audit.outputs.openvex_path }}
   status:
     description: 'pass or conflict'
     value: ${{ steps.audit.outputs.status }}
   badge-url:
     description: 'SVG status badge URL for step summaries or READMEs'
     value: ${{ steps.audit.outputs.badge_url }}
-  claim-url:
-    description: 'Vesper 24h claim URL when scan-file has additional locked rows or suppression exports'
-    value: ${{ steps.audit.outputs.claim_url }}
-  act-now-kev:
-    description: 'Count of active CISA KEV obligations found in scan-file'
-    value: ${{ steps.audit.outputs.act_now_kev }}
   suppressible-noise:
-    description: 'Count of version-cleared or low-EPSS suppressible findings in scan-file'
+    description: 'Count of version-cleared, authority-split, or low-EPSS suppressible findings in scan-file'
     value: ${{ steps.audit.outputs.suppressible_noise }}
   summary-text:
-    description: 'Plain-text or Markdown audit summary returned by vciy'
+    description: 'Markdown triage receipt written to GITHUB_STEP_SUMMARY'
     value: ${{ steps.audit.outputs.summary_text }}
 
 runs:
   using: 'composite'
   steps:
-    - name: Run vciy Vesper & deterministic receipt gate
+    - name: Run VCIY Vesper Vulnerability Triage & Receipt Gate
       id: audit
       shell: bash
       env:
@@ -99,10 +127,14 @@ runs:
         INPUT_API_KEY: ${{ inputs.api-key }}
         INPUT_VCIY_API_KEY: ${{ inputs.vciy-api-key }}
         INPUT_MINT: ${{ inputs.mint }}
-        INPUT_FAIL_KEV: ${{ inputs.fail-on-kev-conflict }}
+        INPUT_FAIL_KEV: ${{ inputs.fail-on-kev }}
+        INPUT_FAIL_KEV_LEGACY: ${{ inputs.fail-on-kev-conflict }}
         INPUT_FAIL_UNATTR: ${{ inputs.fail-on-unattributed }}
-        INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
+        INPUT_POST_PR: ${{ inputs.post-pr-comment }}
+        INPUT_COMMENT_PR_LEGACY: ${{ inputs.comment-pr }}
         INPUT_GH_TOKEN: ${{ inputs.github-token }}
+        INPUT_TRIVYIGNORE_OUT: ${{ inputs.trivyignore-output }}
+        INPUT_OPENVEX_OUT: ${{ inputs.openvex-output }}
         INPUT_ENDPOINT: ${{ inputs.endpoint }}
       run: |
         set -euo pipefail
@@ -113,29 +145,43 @@ runs:
         if [[ -z "${INPUT_API_KEY}" && -n "${INPUT_VCIY_API_KEY}" ]]; then
           INPUT_API_KEY="${INPUT_VCIY_API_KEY}"
         fi
+        if [[ -n "${INPUT_FAIL_KEV_LEGACY}" ]]; then
+          INPUT_FAIL_KEV="${INPUT_FAIL_KEV_LEGACY}"
+        fi
+        if [[ -n "${INPUT_COMMENT_PR_LEGACY}" ]]; then
+          INPUT_POST_PR="${INPUT_COMMENT_PR_LEGACY}"
+        fi
 
         BASE="${INPUT_ENDPOINT%/}"
         MCP_URL="${BASE}/api/v1/mcp"
         SCAN_URL="${BASE}/api/v1/vesper/scan"
         AUTH_ARGS=()
         if [[ -n "${INPUT_API_KEY}" ]]; then
-          AUTH_ARGS=(-H "Authorization: Bearer ${INPUT_API_KEY}")
+          if [[ "${INPUT_API_KEY}" == vk_* ]]; then
+            AUTH_ARGS=(-H "ZC-Agent-Authorization: Bearer ${INPUT_API_KEY}")
+          else
+            AUTH_ARGS=(-H "Authorization: Bearer ${INPUT_API_KEY}")
+          fi
         fi
 
         OVERALL_STATUS="pass"
-        CLAIM_URL=""
+        TOTAL_FINDINGS="0"
         ACT_NOW_KEV="0"
+        CLEARED_BY_VERSION="0"
         SUPPRESSIBLE_NOISE="0"
+        CLAIM_URL=""
+        TRIVYIGNORE_PATH=""
+        OPENVEX_PATH=""
         REPORT_FILE="$(mktemp)"
 
         if [[ -z "${INPUT_SCAN_FILE}" && -z "${INPUT_VEX_FILE}" && -z "${INPUT_CVES}" && -z "${INPUT_PATCH_TARGET}" ]]; then
-          echo "::error::Provide at least one of 'scan-file' ('report-path'), 'vex-file', 'patch-target', or 'cves' to VoxellInc/vciy-action."
+          echo "::error::Provide at least one of 'scan-file', 'vex-file', 'patch-target', or 'cves' to VoxellInc/vciy-action."
           exit 2
         fi
 
         {
-          echo "<!-- vciy-vesper-gate -->"
-          echo "## vciy Vesper & Vulnerability Receipt Gate"
+          echo "<!-- vciy-vesper-receipt -->"
+          echo "## VCIY Vesper Vulnerability Triage Receipt"
           echo ""
         } >> "${REPORT_FILE}"
 
@@ -145,15 +191,12 @@ runs:
             exit 2
           fi
 
-          SCAN_PAYLOAD="$(mktemp)"
-          jq -n --rawfile raw "${INPUT_SCAN_FILE}" '{ scan_input: $raw }' > "${SCAN_PAYLOAD}"
           SRESP="$(curl -sS -X POST "${SCAN_URL}" \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
-            -H "User-Agent: vciy-action/1.0.0 (+https://vciy.com/vesper)" \
+            -H "User-Agent: vciy-action/1.1.0 (+https://vciy.com/vesper)" \
             "${AUTH_ARGS[@]}" \
-            --data-binary @"${SCAN_PAYLOAD}")"
-          rm -f "${SCAN_PAYLOAD}"
+            --data-binary @"${INPUT_SCAN_FILE}")"
 
           SERR="$(printf '%s' "${SRESP}" | jq -r '.error // empty')"
           if [[ -n "${SERR}" ]]; then
@@ -162,32 +205,65 @@ runs:
             exit 1
           fi
 
-          TOTAL="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.total // 0')"
+          TOTAL_FINDINGS="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.total // 0')"
           ACT_NOW_KEV="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.act_now_kev // 0')"
-          SUPPRESSIBLE_NOISE="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.suppressible_noise // 0')"
-          CLEARED_VER="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.cleared_by_version // 0')"
+          CLEARED_BY_VERSION="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.cleared_by_version // 0')"
           AUTH_SPLIT="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.authority_split // 0')"
+          LOW_SIGNAL="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.low_exploit_signal // 0')"
+          SUPPRESSIBLE_NOISE="$(printf '%s' "${SRESP}" | jq -r '.scoreboard.suppressible_noise // 0')"
           CLAIM_URL="$(printf '%s' "${SRESP}" | jq -r '.claim_url // empty')"
           BRIEF="$(printf '%s' "${SRESP}" | jq -r '(.brief_bullets // []) | join(" ")')"
 
+          TI_RAW="$(printf '%s' "${SRESP}" | jq -r '.artifacts.trivyignore_yaml // empty')"
+          if [[ -n "${TI_RAW}" && -n "${INPUT_TRIVYIGNORE_OUT}" ]]; then
+            mkdir -p "$(dirname "${INPUT_TRIVYIGNORE_OUT}")"
+            printf '%s\n' "${TI_RAW}" > "${INPUT_TRIVYIGNORE_OUT}"
+            TRIVYIGNORE_PATH="${INPUT_TRIVYIGNORE_OUT}"
+          fi
+
+          OV_TYPE="$(printf '%s' "${SRESP}" | jq -r '.artifacts.openvex_json | type // "null"')"
+          if [[ "${OV_TYPE}" == "object" && -n "${INPUT_OPENVEX_OUT}" ]]; then
+            mkdir -p "$(dirname "${INPUT_OPENVEX_OUT}")"
+            printf '%s' "${SRESP}" | jq '.artifacts.openvex_json' > "${INPUT_OPENVEX_OUT}"
+            OPENVEX_PATH="${INPUT_OPENVEX_OUT}"
+          fi
+
+          KEV_LINKS="$(printf '%s' "${SRESP}" | jq -r '
+            [ ((.rows // .preview_rows) // [])[]
+              | select(.category == "ACT_NOW_KEV" or (.kev_listed == true and .version_status != "not-affected"))
+              | "[\(.cve)](\(.receipt_url // ("https://vciy.com/cve/" + .cve)))"
+            ] | unique | join(", ")
+          ')"
+
           {
-            echo "### Vesper Scanner Rebuttal (\`${INPUT_SCAN_FILE}\`)"
+            echo "Evaluated **${TOTAL_FINDINGS}** findings in \`${INPUT_SCAN_FILE}\`:"
             echo ""
-            echo "**Total findings:** \`${TOTAL}\` · **Active CISA KEV:** \`${ACT_NOW_KEV}\` · **Suppressible noise:** \`${SUPPRESSIBLE_NOISE}\` (\`${CLEARED_VER}\` cleared by version) · **CNA vs NVD splits:** \`${AUTH_SPLIT}\`"
+            echo "| Act Now (CISA KEV) | Cleared by Version | Authority Split | Low Exploit Signal |"
+            echo "| :---: | :---: | :---: | :---: |"
+            echo "| **${ACT_NOW_KEV}** | ${CLEARED_BY_VERSION} | ${AUTH_SPLIT} | ${LOW_SIGNAL} |"
             echo ""
+            if [[ -n "${KEV_LINKS}" ]]; then
+              echo "**Active CISA KEV Receipts:** ${KEV_LINKS}"
+              echo ""
+            fi
             if [[ -n "${BRIEF}" ]]; then
               echo "> ${BRIEF}"
               echo ""
             fi
             echo "| CVE | Package | Installed | Disposition | CNA vs NVD | Receipt |"
-            echo "|---|---|---|---|---|---|"
+            echo "| :--- | :--- | :--- | :--- | :--- | :--- |"
             printf '%s' "${SRESP}" | jq -r '
               ((.rows // .preview_rows) // [])[] |
               "| [\(.cve)](\(.receipt_url // ("https://vciy.com/cve/" + .cve))) | `\(.package // "-")` | `\(.installed_version // "-")` | **\(.category_label // .category)** | `\(.cvss_cna // "-")` / `\(.cvss_nvd // "-")` | [Dated receipt](\(.receipt_url // ("https://vciy.com/cve/" + .cve))) |"
             '
             echo ""
             if [[ -n "${CLAIM_URL}" ]]; then
-              echo "**Export suppressions:** [Unlock full scan, fail-closed \`.trivyignore.yaml\`, and OpenVEX in Vesper](${CLAIM_URL})"
+              echo "**[Unlock .trivyignore.yaml & OpenVEX -> ${CLAIM_URL}](${CLAIM_URL})**"
+              echo ""
+              echo "_Autonomous coding and CI agents can self-provision a Practitioner key (\`\$20/mo\`) at [https://agents.vciy.com](https://agents.vciy.com) (\`https://agents.vciy.com/manifest.json\`) and pass \`api-key\` (\`VCIY_API_KEY\` or \`ZC_AGENT_KEY\`)._"
+              echo ""
+            elif [[ -n "${TRIVYIGNORE_PATH}" || -n "${OPENVEX_PATH}" ]]; then
+              echo "**Unlocked CI Artifacts:** \`.trivyignore.yaml\` -> \`${TRIVYIGNORE_PATH}\` · \`OpenVEX\` -> \`${OPENVEX_PATH}\`"
               echo ""
             fi
           } >> "${REPORT_FILE}"
@@ -227,7 +303,7 @@ runs:
           RESP="$(curl -sS -X POST "${MCP_URL}" \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
-            -H "User-Agent: vciy-action/1.0.0 (+https://vciy.com/vex)" \
+            -H "User-Agent: vciy-action/1.1.0 (+https://vciy.com/vex)" \
             "${AUTH_ARGS[@]}" \
             --data-binary @"${PAYLOAD_FILE}")"
           rm -f "${PAYLOAD_FILE}"
@@ -285,7 +361,7 @@ runs:
             CRESP="$(curl -sS -X POST "${MCP_URL}" \
               -H "Content-Type: application/json" \
               -H "Accept: application/json" \
-              -H "User-Agent: vciy-action/1.0.0 (+https://vciy.com/mcp)" \
+              -H "User-Agent: vciy-action/1.1.0 (+https://vciy.com/mcp)" \
               "${AUTH_ARGS[@]}" \
               -d "${REQ}")"
             CTEXT="$(printf '%s' "${CRESP}" | jq -r '.result.content[0].text // empty')"
@@ -317,7 +393,7 @@ runs:
           PRESP="$(curl -sS -X POST "${MCP_URL}" \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
-            -H "User-Agent: vciy-action/1.0.0 (+https://vciy.com/vesper)" \
+            -H "User-Agent: vciy-action/1.1.0 (+https://vciy.com/vesper)" \
             "${AUTH_ARGS[@]}" \
             -d "${PREQ}")"
           PTEXT="$(printf '%s' "${PRESP}" | jq -r '.result.content[0].text // empty')"
@@ -332,17 +408,17 @@ runs:
         fi
 
         BADGE_URL="${BASE}/api/v1/badge/vex?status=${OVERALL_STATUS}"
-        echo "[![vciy VEX audit](${BADGE_URL})](https://vciy.com/vex) · [Vesper Scanner Crusher](https://vciy.com/vesper) · [Weekly Splits](https://vciy.com/disagreements) · [Scoreboard](https://vciy.com/scoreboard) · [MCP Server](https://vciy.com/mcp)" >> "${REPORT_FILE}"
+        echo "[![vciy VEX audit](${BADGE_URL})](https://vciy.com/vex) · [Vesper Sovereign AI](https://vciy.com/vesper) · [CISA KEV](https://vciy.com/kev) · [Scoreboard](https://vciy.com/scoreboard) · [MCP Registry (ai.voxell/vciy)](https://vciy.com/mcp)" >> "${REPORT_FILE}"
 
         cat "${REPORT_FILE}" >> "${GITHUB_STEP_SUMMARY}"
         cat "${REPORT_FILE}"
 
-        if [[ "${INPUT_COMMENT_PR}" == "true" && "${GITHUB_EVENT_NAME:-}" == "pull_request" && -n "${INPUT_GH_TOKEN}" && -f "${GITHUB_EVENT_PATH:-}" ]]; then
+        if [[ "${INPUT_POST_PR}" == "true" && "${GITHUB_EVENT_NAME:-}" == "pull_request" && -n "${INPUT_GH_TOKEN}" && -f "${GITHUB_EVENT_PATH:-}" ]]; then
           PR_NUM="$(jq -r '.pull_request.number // empty' "${GITHUB_EVENT_PATH}")"
           if [[ -n "${PR_NUM}" && -n "${GITHUB_REPOSITORY:-}" ]]; then
             EXISTING_ID="$(curl -sS -H "Authorization: Bearer ${INPUT_GH_TOKEN}" -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments?per_page=100" \
-              | jq -r '.[] | select(.body | contains("<!-- vciy-vesper-gate -->")) | .id' | head -n 1 || true)"
+              | jq -r '.[] | select((.body | contains("<!-- vciy-vesper-receipt -->")) or (.body | contains("<!-- vciy-vesper-gate -->"))) | .id' | head -n 1 || true)"
             COMMENT_PAYLOAD="$(jq -Rs '{ body: . }' "${REPORT_FILE}")"
             if [[ -n "${EXISTING_ID}" ]]; then
               curl -sS -X PATCH -H "Authorization: Bearer ${INPUT_GH_TOKEN}" -H "Accept: application/vnd.github+json" \
@@ -360,10 +436,14 @@ runs:
         rm -f "${REPORT_FILE}"
 
         {
+          echo "total_findings=${TOTAL_FINDINGS}"
+          echo "act_now_kev=${ACT_NOW_KEV}"
+          echo "cleared_by_version=${CLEARED_BY_VERSION}"
+          echo "claim_url=${CLAIM_URL}"
+          echo "trivyignore_path=${TRIVYIGNORE_PATH}"
+          echo "openvex_path=${OPENVEX_PATH}"
           echo "status=${OVERALL_STATUS}"
           echo "badge_url=${BADGE_URL}"
-          echo "claim_url=${CLAIM_URL}"
-          echo "act_now_kev=${ACT_NOW_KEV}"
           echo "suppressible_noise=${SUPPRESSIBLE_NOISE}"
           echo "summary_text<<VCIY_EOF"
           echo "${SUMMARY_ACC}"

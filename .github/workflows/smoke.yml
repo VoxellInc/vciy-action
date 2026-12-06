@@ -1,0 +1,57 @@
+name: Smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke-vesper-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run composite action against 2-CVE Trivy fixture (report mode)
+        id: triage
+        uses: ./
+        with:
+          scan-file: testdata/sample-trivy.json
+          fail-on-kev: 'false'
+          post-pr-comment: 'false'
+
+      - name: Verify action outputs, KEV receipt links, and step summary
+        env:
+          TOTAL_OUT: ${{ steps.triage.outputs.total-findings }}
+          KEV_OUT: ${{ steps.triage.outputs.act-now-kev }}
+          CLEARED_OUT: ${{ steps.triage.outputs.cleared-by-version }}
+          CLAIM_OUT: ${{ steps.triage.outputs.claim-url }}
+          SUMMARY_OUT: ${{ steps.triage.outputs.summary-text }}
+        run: |
+          set -euo pipefail
+          test "${TOTAL_OUT}" = "2"
+          test "${KEV_OUT}" = "1"
+          test "${CLEARED_OUT}" = "1"
+          grep -q "^https://app.vciy.com/" <<<"${CLAIM_OUT}"
+          grep -q "<!-- vciy-vesper-receipt -->" "${GITHUB_STEP_SUMMARY}"
+          grep -q "VCIY Vesper Vulnerability Triage Receipt" "${GITHUB_STEP_SUMMARY}"
+          grep -q "Act Now (CISA KEV)" "${GITHUB_STEP_SUMMARY}"
+          grep -q "https://vciy.com/cve/CVE-2023-44487" <<<"${SUMMARY_OUT}"
+          grep -q "https://vciy.com/cve/CVE-2021-44228" <<<"${SUMMARY_OUT}"
+          grep -q "Unlock .trivyignore.yaml & OpenVEX ->" <<<"${SUMMARY_OUT}"
+          grep -q "https://agents.vciy.com" <<<"${SUMMARY_OUT}"
+
+      - name: Verify fail-on-kev gates active CISA KEV findings (must exit 1)
+        id: gate
+        continue-on-error: true
+        uses: ./
+        with:
+          scan-file: testdata/sample-trivy.json
+          fail-on-kev: 'true'
+          post-pr-comment: 'false'
+
+      - name: Assert KEV gate failed closed
+        if: steps.gate.outcome != 'failure'
+        run: |
+          echo "Expected fail-on-kev: true to fail on CVE-2023-44487, got ${{ steps.gate.outcome }}"
+          exit 1

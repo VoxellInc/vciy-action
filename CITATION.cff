@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "vciy-action: Vesper Scanner Crusher, VEX & CISA KEV Receipt Gate"
 message: "If you use vciy-action in CI security workflows or VEX compliance pipelines, please cite it using this metadata."
 type: software
-version: "1.0.0"
+version: "1.1.0"
 date-released: "2026-12-06"
 license: Apache-2.0
 url: "https://vciy.com/vesper"
