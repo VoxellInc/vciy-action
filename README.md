@@ -1,5 +1,6 @@
 # VoxellInc/vciy-action: VCIY Vesper Vulnerability & CISA KEV Receipt Gate
 
+[![AI Docs Truth](https://api.voxell.ai/badge/github.com/voxellinc/vciy-action.svg)](https://voxell.ai/audit/)
 [![vciy VEX audit](https://app.vciy.com/api/v1/badge/vex?status=pass)](https://vciy.com/vex)
 [![vciy CISA KEV](https://app.vciy.com/api/v1/badge/kev)](https://vciy.com/kev)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-ai.voxell%2Fvciy-0d6b4a)](https://vciy.com/mcp)
@@ -120,6 +121,7 @@ codex mcp add vciy --url https://app.vciy.com/api/v1/mcp
 - **[Modoboa (`modoboa/modoboa`) CVE & Patch Audit](https://vciy.com/compare/modoboa-cve-patch-audit)** ([Advisory `vciy-2026-0005`](https://vciy.com/advisories/vciy-2026-0005))
 - **[openSIS Classic (`os4ed/opensis-classic`) Exposure Receipts](https://vciy.com/compare/opensis-cve-patch-audit)** ([Advisory `vciy-2026-0002`](https://vciy.com/advisories/vciy-2026-0002))
 - **[Trivy & Grype vs Vesper](https://vciy.com/compare/trivy-grype-scanner-noise-vs-vesper)**, **[NVD Lag Scoreboard](https://vciy.com/scoreboard)**, and **[Vulnerability Decision Records](https://vciy.com/vdr)**
+- **[Voxell Open Engineering & MCP Hub](https://voxellinc.github.io)** ([MCP & CI Setup](https://voxellinc.github.io/mcp/)), **[AI Docs Truth Audit](https://voxell.ai/audit/)**, and **[arXiv Retrieval Benchmark](https://voxell.ai/retrieval/arxiv-papers/)**
 
 ## Citation & License
 
