@@ -5,7 +5,7 @@
 [![vciy CISA KEV](https://app.vciy.com/api/v1/badge/kev)](https://vciy.com/kev)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-ai.voxell%2Fvciy-0d6b4a)](https://vciy.com/mcp)
 
-Composite GitHub Action powered by **[vciy](https://vciy.com)** and **[Vesper Sovereign AI](https://vciy.com/vesper)** that evaluates container and SBOM scanner output against bitemporal CNA, NIST NVD, CISA KEV, and FIRST EPSS receipts:
+Composite GitHub Action powered by **[vciy](https://vciy.com)** ([Institutional Trust & Feed Provenance](https://vciy.com/trust)) and **[Vesper Sovereign AI](https://vciy.com/vesper)** that evaluates container and SBOM scanner output against bitemporal CNA, NIST NVD, CISA KEV, and FIRST EPSS receipts. Pair CI runs with the zero-upload browser WebCrypto OpenVEX v0.2.0, CycloneDX VEX, and SHA-256 receipt verifier at **[https://vciy.com/verify](https://vciy.com/verify)**:
 
 1. **Crushes raw scanner dumps (`scan-file`)** from **Trivy JSON**, **Grype JSON**, **SARIF 2.1.0**, **CycloneDX**, **OpenVEX**, **Snyk JSON**, or **CSV**.
 2. **Posts idempotent Pull Request triage receipts (`post-pr-comment: 'true'`)** with `Act Now (CISA KEV)`, `Cleared by Version`, `Authority Split`, and `Low Exploit Signal` counts plus direct dated CVE receipt links (`https://vciy.com/cve/CVE-...`).
@@ -117,6 +117,8 @@ codex mcp add vciy --url https://app.vciy.com/api/v1/mcp
 
 ## Target Proof Hubs & Intelligence Surfaces
 
+- **[Client-Side OpenVEX, CycloneDX VEX & SHA-256 Receipt Verifier](https://vciy.com/verify)** and **[Institutional Trust & Feed Provenance](https://vciy.com/trust)**
+- **[Ollama, vLLM & llama.cpp CVE Audit](https://vciy.com/compare/ollama-vllm-llama-cpp-cve-audit)**, **[SmarterMail RCE Triage](https://vciy.com/compare/smartermail-cve-rce-patch-triage)**, and **[October CMS Patch Audit](https://vciy.com/compare/octobercms-php-cms-cve-patch-audit)**
 - **[Fortinet FortiOS & FortiManager KEV Triage](https://vciy.com/compare/fortinet-kev-patch-triage)** and **[Fortinet Corpus](https://vciy.com/vendor/fortinet)**
 - **[Modoboa (`modoboa/modoboa`) CVE & Patch Audit](https://vciy.com/compare/modoboa-cve-patch-audit)** ([Advisory `vciy-2026-0005`](https://vciy.com/advisories/vciy-2026-0005))
 - **[openSIS Classic (`os4ed/opensis-classic`) Exposure Receipts](https://vciy.com/compare/opensis-cve-patch-audit)** ([Advisory `vciy-2026-0002`](https://vciy.com/advisories/vciy-2026-0002))
