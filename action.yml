@@ -78,6 +78,18 @@ inputs:
     description: 'vciy API base URL.'
     required: false
     default: 'https://app.vciy.com'
+  lockfile:
+    description: 'Lockfiles or directories to check against published affected ranges, separated by commas or new lines. With vciy-token or otel-endpoint and no lockfile, the workspace is searched.'
+    required: false
+    default: ''
+  vciy-token:
+    description: 'CI token from vciy.com. The first run prints a claim link that attaches the repository to your account. Optional.'
+    required: false
+    default: ''
+  otel-endpoint:
+    description: 'Your OTLP/HTTP collector. Sends vciy.cves.suppressed and vciy.premise.broken. Headers come from OTEL_EXPORTER_OTLP_HEADERS.'
+    required: false
+    default: ''
 
 outputs:
   total-findings:
@@ -110,6 +122,24 @@ outputs:
   summary-text:
     description: 'Markdown triage receipt written to GITHUB_STEP_SUMMARY'
     value: ${{ steps.audit.outputs.summary_text }}
+  findings:
+    description: 'Lockfile check: findings (CVE, package, version)'
+    value: ${{ steps.audit.outputs.findings }}
+  outside-range:
+    description: 'Lockfile check: findings placed outside the published affected range'
+    value: ${{ steps.audit.outputs.outside_range }}
+  unplaced:
+    description: 'Lockfile check: findings that could not be placed against a range'
+    value: ${{ steps.audit.outputs.unplaced }}
+  inside-range:
+    description: 'Lockfile check: findings inside the affected range'
+    value: ${{ steps.audit.outputs.inside_range }}
+  premise-broken:
+    description: 'Lockfile check: CVEs your VEX calls not affected that are on the CISA KEV list'
+    value: ${{ steps.audit.outputs.premise_broken }}
+  rows-url:
+    description: 'Lockfile check: the page listing every finding'
+    value: ${{ steps.audit.outputs.rows_url }}
 
 runs:
   using: 'composite'
@@ -136,6 +166,10 @@ runs:
         INPUT_TRIVYIGNORE_OUT: ${{ inputs.trivyignore-output }}
         INPUT_OPENVEX_OUT: ${{ inputs.openvex-output }}
         INPUT_ENDPOINT: ${{ inputs.endpoint }}
+        INPUT_LOCKFILE: ${{ inputs.lockfile }}
+        INPUT_VCIY_TOKEN: ${{ inputs.vciy-token }}
+        INPUT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
 
@@ -174,8 +208,17 @@ runs:
         OPENVEX_PATH=""
         REPORT_FILE="$(mktemp)"
 
-        if [[ -z "${INPUT_SCAN_FILE}" && -z "${INPUT_VEX_FILE}" && -z "${INPUT_CVES}" && -z "${INPUT_PATCH_TARGET}" ]]; then
-          echo "::error::Provide at least one of 'scan-file', 'vex-file', 'patch-target', or 'cves' to VoxellInc/vciy-action."
+        LOCK_MODE="false"
+        if [[ -n "${INPUT_LOCKFILE}" || -n "${INPUT_VCIY_TOKEN}" || -n "${INPUT_OTEL_ENDPOINT}" ]]; then
+          LOCK_MODE="true"
+        fi
+        if [[ -n "${INPUT_VCIY_TOKEN}" ]]; then
+          echo "::add-mask::${INPUT_VCIY_TOKEN}"
+        fi
+        FINDINGS="" OUTSIDE_RANGE="" UNPLACED="" INSIDE_RANGE="" PREMISE_BROKEN="" ROWS_URL=""
+
+        if [[ "${LOCK_MODE}" != "true" && -z "${INPUT_SCAN_FILE}" && -z "${INPUT_VEX_FILE}" && -z "${INPUT_CVES}" && -z "${INPUT_PATCH_TARGET}" ]]; then
+          echo "::error::Provide at least one of 'lockfile', 'scan-file', 'vex-file', 'patch-target', or 'cves' to VoxellInc/vciy-action."
           exit 2
         fi
 
@@ -184,6 +227,80 @@ runs:
           echo "## VCIY Vesper Vulnerability Triage Receipt"
           echo ""
         } >> "${REPORT_FILE}"
+
+        if [[ "${LOCK_MODE}" == "true" ]]; then
+          if ! command -v node >/dev/null 2>&1; then
+            echo "::error::The lockfile check needs Node 18 or newer on the runner (add actions/setup-node)."
+            exit 2
+          fi
+          if [[ -n "${INPUT_VEX_FILE}" && ! -f "${INPUT_VEX_FILE}" ]]; then
+            echo "::error::VEX file not found: ${INPUT_VEX_FILE}"
+            exit 2
+          fi
+          LOCK_JSON="$(mktemp)"
+          LOCK_OUT="$(mktemp)"
+          LOCK_ARGS=(scan --endpoint "${BASE}" --output "${LOCK_JSON}"
+            --lockfile "${INPUT_LOCKFILE}" --vex "${INPUT_VEX_FILE}" --otel-endpoint "${INPUT_OTEL_ENDPOINT}")
+          if [[ -n "${OTEL_EXPORTER_OTLP_ENDPOINT:-}${OTEL_EXPORTER_OTLP_METRICS_ENDPOINT:-}" ]]; then
+            LOCK_ARGS+=(--otel)
+          fi
+          if [[ "${INPUT_FAIL_KEV}" == "true" ]]; then
+            LOCK_ARGS+=(--fail-on-kev)
+          fi
+          set +e
+          VCIY_TOKEN="${INPUT_VCIY_TOKEN:-${VCIY_TOKEN:-${CI_TOKEN:-}}}" node "${ACTION_PATH}/vciy-ci.mjs" "${LOCK_ARGS[@]}" 2>&1 | tee "${LOCK_OUT}"
+          LOCK_EXIT="${PIPESTATUS[0]}"
+          set -e
+
+          # 1: the KEV gate failed. 3: vciy could not be reached, so a gate that was asked for did
+          # not run, and that is not a pass. Anything else non-zero is a fault in the inputs.
+          if [[ "${LOCK_EXIT}" == "3" ]]; then
+            if [[ "${INPUT_FAIL_KEV}" == "true" ]]; then
+              echo "::error::vciy could not be reached, so the KEV gate did not run. Set fail-on-kev: false to let the job continue."
+              exit 1
+            fi
+            echo "::warning::vciy could not be reached. The lockfiles were not checked."
+          elif [[ "${LOCK_EXIT}" != "0" && "${LOCK_EXIT}" != "1" ]]; then
+            echo "::error::vciy could not check the lockfiles. The reason is above."
+            exit 2
+          fi
+
+          if [[ -s "${LOCK_JSON}" ]]; then
+            FINDINGS="$(jq -r '.counts.findings' "${LOCK_JSON}")"
+            OUTSIDE_RANGE="$(jq -r '.counts.outside' "${LOCK_JSON}")"
+            UNPLACED="$(jq -r '.counts.unknown' "${LOCK_JSON}")"
+            INSIDE_RANGE="$(jq -r '.counts.inside' "${LOCK_JSON}")"
+            PREMISE_BROKEN="$(jq -r '.vex.premise_broken // "unknown"' "${LOCK_JSON}")"
+            ROWS_URL="$(jq -r '.rows_url // empty' "${LOCK_JSON}")"
+            LOCK_KEV="$(jq -r '.counts.kev_inside // "unknown"' "${LOCK_JSON}")"
+            TOTAL_FINDINGS="${FINDINGS}"
+            CLEARED_BY_VERSION="${OUTSIDE_RANGE}"
+            CLAIM_URL="$(jq -r '.claim.url // empty' "${LOCK_JSON}")"
+            if [[ "${LOCK_KEV}" =~ ^[0-9]+$ ]]; then
+              ACT_NOW_KEV="${LOCK_KEV}"
+            fi
+            if [[ "${LOCK_KEV}" =~ ^[1-9] || "${PREMISE_BROKEN}" =~ ^[1-9] ]]; then
+              OVERALL_STATUS="conflict"
+            fi
+          fi
+          if [[ "${LOCK_EXIT}" == "1" ]]; then
+            OVERALL_STATUS="conflict"
+            sed -n 's/^check fails: /::error::/p' "${LOCK_OUT}"
+          fi
+
+          # The claim link stays in the job log; a pull request comment is read by more people.
+          {
+            echo "<!-- vciy-lockfile -->"
+            echo "### Lockfile check"
+            echo ""
+            echo '```text'
+            grep -v -e '^claim this repository: ' "${LOCK_OUT}" || true
+            echo '```'
+            echo ""
+            echo "<!-- /vciy-lockfile -->"
+          } >> "${REPORT_FILE}"
+          rm -f "${LOCK_JSON}" "${LOCK_OUT}"
+        fi
 
         if [[ -n "${INPUT_SCAN_FILE}" ]]; then
           if [[ ! -f "${INPUT_SCAN_FILE}" ]]; then
@@ -411,7 +528,8 @@ runs:
         echo "[![vciy VEX audit](${BADGE_URL})](https://vciy.com/vex) · [Vesper Sovereign AI](https://vciy.com/vesper) · [CISA KEV](https://vciy.com/kev) · [Scoreboard](https://vciy.com/scoreboard) · [MCP Registry (ai.voxell/vciy)](https://vciy.com/mcp)" >> "${REPORT_FILE}"
 
         cat "${REPORT_FILE}" >> "${GITHUB_STEP_SUMMARY}"
-        cat "${REPORT_FILE}"
+        # The lockfile check has printed already.
+        sed '/^<!-- vciy-lockfile -->$/,/^<!-- \/vciy-lockfile -->$/d' "${REPORT_FILE}"
 
         if [[ "${INPUT_POST_PR}" == "true" && "${GITHUB_EVENT_NAME:-}" == "pull_request" && -n "${INPUT_GH_TOKEN}" && -f "${GITHUB_EVENT_PATH:-}" ]]; then
           PR_NUM="$(jq -r '.pull_request.number // empty' "${GITHUB_EVENT_PATH}")"
@@ -445,6 +563,12 @@ runs:
           echo "status=${OVERALL_STATUS}"
           echo "badge_url=${BADGE_URL}"
           echo "suppressible_noise=${SUPPRESSIBLE_NOISE}"
+          echo "findings=${FINDINGS}"
+          echo "outside_range=${OUTSIDE_RANGE}"
+          echo "unplaced=${UNPLACED}"
+          echo "inside_range=${INSIDE_RANGE}"
+          echo "premise_broken=${PREMISE_BROKEN}"
+          echo "rows_url=${ROWS_URL}"
           echo "summary_text<<VCIY_EOF"
           echo "${SUMMARY_ACC}"
           echo "VCIY_EOF"

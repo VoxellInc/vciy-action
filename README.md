@@ -1,11 +1,10 @@
 # VoxellInc/vciy-action: VCIY Vesper Vulnerability & CISA KEV Receipt Gate
 
-[![AI Docs Truth](https://api.voxell.ai/badge/github.com/voxellinc/vciy-action.svg)](https://voxell.ai/audit/)
-[![OpenVEX Verified](https://app.vciy.com/badge/openvex.svg)](https://vciy.com/verify)
-[![Live CISA KEV](https://app.vciy.com/badge/kev.svg)](https://vciy.com/kev)
+[![vciy VEX audit](https://app.vciy.com/api/v1/badge/vex?status=pass)](https://vciy.com/vex)
+[![vciy CISA KEV](https://app.vciy.com/api/v1/badge/kev)](https://vciy.com/kev)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-ai.voxell%2Fvciy-0d6b4a)](https://vciy.com/mcp)
 
-Composite GitHub Action powered by **[vciy](https://vciy.com)** ([Institutional Trust & Feed Provenance](https://vciy.com/trust)) and **[Vesper Sovereign AI](https://vciy.com/vesper)** that evaluates container and SBOM scanner output against bitemporal CNA, NIST NVD, CISA KEV, and FIRST EPSS receipts. Pair CI runs with the zero-upload browser WebCrypto OpenVEX v0.2.0, CycloneDX VEX, and SHA-256 receipt verifier at **[https://vciy.com/verify](https://vciy.com/verify)**:
+Composite GitHub Action powered by **[vciy](https://vciy.com)** and **[Vesper Sovereign AI](https://vciy.com/vesper)** that evaluates container and SBOM scanner output against bitemporal CNA, NIST NVD, CISA KEV, and FIRST EPSS receipts:
 
 1. **Crushes raw scanner dumps (`scan-file`)** from **Trivy JSON**, **Grype JSON**, **SARIF 2.1.0**, **CycloneDX**, **OpenVEX**, **Snyk JSON**, or **CSV**.
 2. **Posts idempotent Pull Request triage receipts (`post-pr-comment: 'true'`)** with `Act Now (CISA KEV)`, `Cleared by Version`, `Authority Split`, and `Low Exploit Signal` counts plus direct dated CVE receipt links (`https://vciy.com/cve/CVE-...`).
@@ -43,6 +42,48 @@ jobs:
           fail-on-kev: 'true'
           post-pr-comment: 'true'
 ```
+
+## Lockfile Check & OpenTelemetry Metrics (`@v2`, no scanner, no key)
+
+```yaml
+      - uses: actions/checkout@v4
+      - uses: VoxellInc/vciy-action@v2
+        env:
+          OTEL_EXPORTER_OTLP_HEADERS: dd-api-key=${{ secrets.DD_API_KEY }}
+        with:
+          lockfile: package-lock.json
+          vciy-token: ${{ secrets.CI_TOKEN }}
+          otel-endpoint: https://otlp.datadoghq.com
+          fail-on-kev: 'true'
+```
+
+vciy places each version in the published range; you make the call and sign it. The job log carries
+three counts, a link to the rows behind them, and on a token's first run a claim link:
+
+```text
+vciy · 9 findings checked against records as of 2026-12-12
+  5  outside the published affected range
+  0  could not be placed against a range
+  4  inside the affected range
+full rows: https://app.vciy.com/ci/run/r_...
+claim this repository: https://app.vciy.com/ci/claim/... (works until 2026-12-19)
+```
+
+- **Metrics** (OTLP/HTTP JSON gauges): `vciy.cves.suppressed` counts findings placed outside the
+  published affected range. `vciy.premise.broken` counts CVEs your VEX documents call not affected
+  that CISA lists as Known Exploited. Import the
+  [Datadog](https://app.vciy.com/assets/dashboards/vciy-datadog.json) or
+  [Grafana](https://app.vciy.com/assets/dashboards/vciy-grafana.json) dashboard.
+- **Claim link:** requires the minting browser cookie or your repository's `CI_TOKEN`, so a public log reader cannot hijack it.
+- **Token:** it files runs under the repository that first used it. Store it as `CI_TOKEN` in your repository secrets.
+- **The gate:** with `fail-on-kev: 'true'` (the default) the step fails when a finding inside a range,
+  or one your VEX calls not affected, is on CISA's KEV list, and when vciy cannot be reached. A
+  collector that refuses the metrics is a warning.
+- **What leaves the runner:** the lockfiles and VEX documents (credentials and tokens inside URLs removed), the
+  repository name, and with metrics on the workflow, run id, branch and commit. Your collector
+  address and headers never go to vciy. Needs Node 18+, which GitHub-hosted runners have.
+
+The same check from a developer machine: `npx -y github:VoxellInc/vciy-cli scan --otel`.
 
 ## Practitioner CI Mode (`$20/mo`): Export Fail-Closed `.trivyignore.yaml` & OpenVEX
 
@@ -99,6 +140,9 @@ codex mcp add vciy --url https://app.vciy.com/api/v1/mcp
 | `patch-cve` / `patch-target` | `""` | Audit an upstream GitHub commit URL, PR URL, or unified diff via `vciy_audit_patch`. |
 | `cves` | `""` | Comma- or space-separated CVE IDs to inspect with dated receipts. |
 | `mint` | `"false"` | Batch-mint SHA-256 [Vulnerability Decision Records](https://vciy.com/vdr) for `vex-file`. |
+| `lockfile` | `""` | Lockfiles or directories, comma or newline separated. Turns the lockfile check on. |
+| `vciy-token` | `""` | CI token; runs are filed on the account that claimed it. |
+| `otel-endpoint` | `""` | OTLP/HTTP collector for the two metrics (or set `OTEL_EXPORTER_OTLP_ENDPOINT`). |
 
 ### Outputs
 
@@ -114,17 +158,16 @@ codex mcp add vciy --url https://app.vciy.com/api/v1/mcp
 | `badge-url` | Live SVG status badge URL. |
 | `suppressible-noise` | Total suppressible noise rows (`cleared_by_version + authority_split + low_exploit_signal`). |
 | `summary-text` | Full Markdown receipt written to `$GITHUB_STEP_SUMMARY`. |
+| `findings`, `outside-range`, `unplaced`, `inside-range` | Lockfile check counts. |
+| `premise-broken` | CVEs your VEX calls not affected that are on CISA's KEV list (`unknown` if the list could not be read). |
+| `rows-url` | The page listing every finding of the lockfile check. |
 
 ## Target Proof Hubs & Intelligence Surfaces
 
-- **[Frontier LLM CVE, CISA KEV & OpenVEX Safety Leaderboard](https://vciy.com/leaderboard)** and **[Voxell Frontier Contradiction & MCP Leaderboard](https://voxell.ai/leaderboard/)**
-- **[Client-Side OpenVEX, CycloneDX VEX & SHA-256 Receipt Verifier](https://vciy.com/verify)**, **[Live CISA KEV](https://vciy.com/kev)**, and **[Institutional Trust & Feed Provenance](https://vciy.com/trust)**
-- **[Ollama, vLLM & llama.cpp CVE Audit](https://vciy.com/compare/ollama-vllm-llama-cpp-cve-audit)**, **[SmarterMail RCE Triage](https://vciy.com/compare/smartermail-cve-rce-patch-triage)**, and **[October CMS Patch Audit](https://vciy.com/compare/octobercms-php-cms-cve-patch-audit)**
 - **[Fortinet FortiOS & FortiManager KEV Triage](https://vciy.com/compare/fortinet-kev-patch-triage)** and **[Fortinet Corpus](https://vciy.com/vendor/fortinet)**
 - **[Modoboa (`modoboa/modoboa`) CVE & Patch Audit](https://vciy.com/compare/modoboa-cve-patch-audit)** ([Advisory `vciy-2026-0005`](https://vciy.com/advisories/vciy-2026-0005))
 - **[openSIS Classic (`os4ed/opensis-classic`) Exposure Receipts](https://vciy.com/compare/opensis-cve-patch-audit)** ([Advisory `vciy-2026-0002`](https://vciy.com/advisories/vciy-2026-0002))
 - **[Trivy & Grype vs Vesper](https://vciy.com/compare/trivy-grype-scanner-noise-vs-vesper)**, **[NVD Lag Scoreboard](https://vciy.com/scoreboard)**, and **[Vulnerability Decision Records](https://vciy.com/vdr)**
-- **[Voxell Open Engineering & MCP Hub](https://voxellinc.github.io)** ([MCP & CI Setup](https://voxellinc.github.io/mcp/)), **[AI Docs Truth Audit](https://voxell.ai/audit/)**, and **[arXiv Retrieval Benchmark](https://voxell.ai/retrieval/arxiv-papers/)**
 
 ## Citation & License
 
