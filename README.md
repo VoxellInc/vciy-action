@@ -1,10 +1,12 @@
 # VoxellInc/vciy-action: VCIY Vesper Vulnerability & CISA KEV Receipt Gate
 
-[![vciy VEX audit](https://app.vciy.com/api/v1/badge/vex?status=pass)](https://vciy.com/vex)
-[![vciy CISA KEV](https://app.vciy.com/api/v1/badge/kev)](https://vciy.com/kev)
+[![Go Reference](https://pkg.go.dev/badge/github.com/VoxellInc/vciy-action/v2.svg)](https://pkg.go.dev/github.com/VoxellInc/vciy-action/v2)
+[![OpenVEX Verified](https://app.vciy.com/badge/openvex.svg)](https://vciy.com/verify)
+[![Live CISA KEV](https://app.vciy.com/badge/kev.svg)](https://vciy.com/kev)
+[![AI Docs Truth](https://api.voxell.ai/badge/github.com/voxellinc/vciy-action.svg)](https://voxell.ai/audit/)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-ai.voxell%2Fvciy-0d6b4a)](https://vciy.com/mcp)
 
-Composite GitHub Action powered by **[vciy](https://vciy.com)** and **[Vesper Sovereign AI](https://vciy.com/vesper)** that evaluates container and SBOM scanner output against bitemporal CNA, NIST NVD, CISA KEV, and FIRST EPSS receipts:
+Composite GitHub Action and Go VEX/Trivy helper package (`github.com/VoxellInc/vciy-action/v2`) powered by **[vciy](https://vciy.com)** ([app.vciy.com](https://app.vciy.com/)) and **[Vesper Sovereign AI](https://vciy.com/vesper)** that evaluates lockfiles, container scans, and SBOM/VEX documents against bitemporal CNA, NIST NVD, CISA KEV, and FIRST EPSS receipts:
 
 1. **Crushes raw scanner dumps (`scan-file`)** from **Trivy JSON**, **Grype JSON**, **SARIF 2.1.0**, **CycloneDX**, **OpenVEX**, **Snyk JSON**, or **CSV**.
 2. **Posts idempotent Pull Request triage receipts (`post-pr-comment: 'true'`)** with `Act Now (CISA KEV)`, `Cleared by Version`, `Authority Split`, and `Low Exploit Signal` counts plus direct dated CVE receipt links (`https://vciy.com/cve/CVE-...`).
@@ -164,10 +166,11 @@ codex mcp add vciy --url https://app.vciy.com/api/v1/mcp
 
 ## Target Proof Hubs & Intelligence Surfaces
 
-- **[Fortinet FortiOS & FortiManager KEV Triage](https://vciy.com/compare/fortinet-kev-patch-triage)** and **[Fortinet Corpus](https://vciy.com/vendor/fortinet)**
-- **[Modoboa (`modoboa/modoboa`) CVE & Patch Audit](https://vciy.com/compare/modoboa-cve-patch-audit)** ([Advisory `vciy-2026-0005`](https://vciy.com/advisories/vciy-2026-0005))
-- **[openSIS Classic (`os4ed/opensis-classic`) Exposure Receipts](https://vciy.com/compare/opensis-cve-patch-audit)** ([Advisory `vciy-2026-0002`](https://vciy.com/advisories/vciy-2026-0002))
-- **[Trivy & Grype vs Vesper](https://vciy.com/compare/trivy-grype-scanner-noise-vs-vesper)**, **[NVD Lag Scoreboard](https://vciy.com/scoreboard)**, and **[Vulnerability Decision Records](https://vciy.com/vdr)**
+- **[Browser WebCrypto OpenVEX & SHA-256 Receipt Verifier](https://vciy.com/verify)** and **[Institutional Trust & Feed Provenance](https://vciy.com/trust)**
+- **[Frontier LLM CVE, CISA KEV & OpenVEX Safety Leaderboard](https://vciy.com/leaderboard)**, **[CycloneDX & OpenVEX CISA KEV Gate](https://vciy.com/vex)**, and **[Authority Disagreements](https://vciy.com/disagreements)**
+- **[Trivy & Grype Scanner Noise vs Vesper](https://vciy.com/compare/trivy-grype-scanner-noise-vs-vesper)**, **[NVD Lag Scoreboard](https://vciy.com/scoreboard)**, **[KEV This Week](https://vciy.com/kev/this-week)**, and **[Vulnerability Decision Records](https://vciy.com/vdr)**
+- **[Cisco KEV Patch Audit](https://vciy.com/compare/cisco-kev-patch-audit)** ([Cisco Corpus](https://vciy.com/vendor/cisco)), **[Fortinet FortiOS & FortiManager KEV Triage](https://vciy.com/compare/fortinet-kev-patch-triage)** ([Fortinet Corpus](https://vciy.com/vendor/fortinet)), and **[Microsoft Vendor Hub](https://vciy.com/vendor/microsoft)**
+- **[Modoboa (`modoboa/modoboa`) CVE & Patch Audit](https://vciy.com/compare/modoboa-cve-patch-audit)** ([Advisory `vciy-2026-0005`](https://vciy.com/advisories/vciy-2026-0005)) and **[openSIS Classic (`os4ed/opensis-classic`) Exposure Receipts](https://vciy.com/compare/opensis-cve-patch-audit)** ([Advisory `vciy-2026-0002`](https://vciy.com/advisories/vciy-2026-0002))
 
 ## Citation & License
 
